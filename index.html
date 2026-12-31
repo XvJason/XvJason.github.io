@@ -4095,6 +4095,28 @@ function downloadBlob(blob, filename) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+async function cloudFetch(input, init) {
+  const method = String(init?.method || 'GET').toUpperCase();
+  const url = typeof input === 'string' ? input : (input?.url || '');
+  const retryable = method === 'GET' || method === 'HEAD'
+    || /\/auth\/v1\/token\b/.test(url)
+    || (method === 'POST' && /\/rest\/v1\/(user_progress|user_daily_activity)(\?|$)/.test(url))
+    || (method === 'POST' && /\/rest\/v1\/rpc\/(admin_summary|admin_users|admin_daily)\b/.test(url));
+  const attempts = retryable ? 4 : 1;
+  let lastError;
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    try {
+      return await window.fetch(input, init);
+    } catch (error) {
+      lastError = error;
+      if (attempt < attempts - 1) {
+        await new Promise(resolve => setTimeout(resolve, 750 * Math.pow(2, attempt)));
+      }
+    }
+  }
+  throw lastError;
+}
+
 function initCloud() {
   cloud.configured = !!(CLOUD_CONFIG.supabaseUrl && CLOUD_CONFIG.supabaseAnonKey);
   if (!cloud.configured) { cloud.status = 'setup'; return; }
@@ -4105,6 +4127,7 @@ function initCloud() {
   }
   try {
     cloud.client = window.supabase.createClient(CLOUD_CONFIG.supabaseUrl, CLOUD_CONFIG.supabaseAnonKey, {
+      global: { fetch: cloudFetch },
       auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'pkce' }
     });
     cloud.status = 'signedout';
